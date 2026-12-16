@@ -4,6 +4,7 @@ import ship
 random.seed(67)
 energy = 100
 room_now = ""
+visited = set()
 reactor_fixed = False
 have_tool = False
 alarm_on = False
@@ -12,18 +13,37 @@ tool_room = ship.pick_tool_room()
 print("Почините реактор и запустите спасательную капсулу ^*-*^")
 print("Введите help для помощи")
 
-while True:
+while energy > 0:
     line = input("> ").lower()
     command = ship.get_first_word(line)
     arg = ship.get_second_word(line)
 
-    if energy <= 0:
-        print("Кислород на корабле кончился... Видимо, вы тут остались навсегда...")
-        break
-
     if command == "start":
-        room_now = "bridge"
-        print("вы вышли из шкафа")
+        if room_now:
+            print("Игра уже началась.")
+        else:
+            room_now = "bridge"
+            visited.add(room_now)
+            print("вы вышли из шкафа")
+
+    elif command == "transfer":
+        parts = arg.split()
+        if len(parts) != 2:
+            print("Пример команды: transfer north 5")
+            continue
+        direction, value = parts
+        try:
+            amount = int(value)
+        except ValueError:
+            print("Укажите целое число единиц энергии.")
+            continue
+        try:
+            energy = ship.transfer(room_now, direction, amount, energy)
+        except ValueError as error:
+            print(error)
+        else:
+            target = ship.move(room_now, direction)
+            print(f"Вы передали {amount} ед. энергии в отсек {target.upper()}.")
 
     elif command == "help":
         ship.show_help()
@@ -35,14 +55,18 @@ while True:
             new_room = ship.move(room_now, arg)
             if new_room == room_now:
                 print("Невозможное действие!")
+            elif ship.modules[new_room] < 5:
+                print(f"Отсек {new_room.upper()} обесточен! Введите transfer {arg} 5")
             else:
                 room_now = new_room
-                energy = ship.spend_energy(energy)
+                visited.add(room_now)
+                ship.spend_energy(room_now, 5)
+                energy -= 5
                 print(ship.enter_describe(room_now))
                 event = ship.get_random_event()
                 if event == "oxygen":
                     print("!! Утечка кислорода! Вы теряете 40 единиц энергии.")
-                    energy = ship.spend_energy(energy, 40)
+                    energy -= 40
                 elif event == "alarm":
                     alarm_on = True
                     print("!СРАБОТАЛА СИГНАЛИЗАЦИЯ! Все двери перекрыты.")
@@ -91,9 +115,18 @@ while True:
 
     elif command == "energy":
         print(f"Оставшаяся энергия: {energy}")
+        print("Энергия отсеков:")
+        for room, level in ship.modules.items():
+            print(f"{room.upper()} — {level}")
+
+    elif command == "visited":
+        names = ship.modules_upper(sorted(visited))
+        print("Посещённые отсеки: " + (", ".join(names) or "нет"))
 
     elif command == "exit":
-        exit(0)
+        break
 
     else:
         print("Неизвестная команда.")
+else:
+    print("Кислород на корабле кончился... Видимо, вы тут остались навсегда...")
