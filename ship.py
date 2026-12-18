@@ -29,7 +29,7 @@ descriptions = {
 
 entrances = {
     "bridge": "Вы зашли на мостик.",
-    "mess": "Вы зашли в столовую.",
+    "mess": "Вы зашли в каюты.",
     "reactor": "Вы зашли в реакторный отсек.",
     "cargo": "Вы зашли в грузовой отсек.",
     "airlock": "Вы зашли в шлюз.",
@@ -41,12 +41,16 @@ tool_rooms = ["mess", "reactor", "cargo", "airlock", "capsule"]
 
 def get_first_word(line):
     words = line.split(maxsplit=1)
-    return words[0] if words else ""
+    if len(words) == 0:
+        return ""
+    return words[0]
 
 
 def get_second_word(line):
     words = line.split(maxsplit=1)
-    return words[1] if len(words) > 1 else ""
+    if len(words) < 2:
+        return ""
+    return words[1]
 
 
 def low_energy(modules, threshold=70):
@@ -57,6 +61,14 @@ def modules_upper(modules):
     return [room.upper() for room in modules]
 
 
+def list_text(names, uppercase=False):
+    if len(names) == 0:
+        return "нет"
+    if uppercase:
+        names = modules_upper(names)
+    return ", ".join(names)
+
+
 def spend_energy(room, energy):
     if energy < 0 or energy % 5 != 0 or energy > modules[room]:
         raise ValueError("Недопустимый расход энергии отсека.")
@@ -64,9 +76,21 @@ def spend_energy(room, energy):
     return modules[room]
 
 
+def parse_transfer(arg):
+    parts = arg.split()
+    if len(parts) != 2:
+        raise ValueError("Пример команды: transfer north 5")
+    direction = parts[0]
+    try:
+        amount = int(parts[1])
+    except ValueError:
+        raise ValueError("Укажите целое число единиц энергии.")
+    return direction, amount
+
+
 def transfer(room, direction, amount, player_energy):
-    target = exits.get(room, {}).get(direction)
-    if not target:
+    target = move(room, direction)
+    if target == room:
         raise ValueError("В этом направлении нет соседнего отсека.")
     if amount < 5 or amount % 5 != 0:
         raise ValueError("Передавайте энергию порциями по 5 единиц.")
@@ -93,7 +117,11 @@ def pick_tool_room():
 
 
 def move(room, direction):
-    return exits.get(room, {}).get(direction, room)
+    if room not in exits:
+        return room
+    if direction not in exits[room]:
+        return room
+    return exits[room][direction]
 
 
 def enter_describe(room):
@@ -107,15 +135,47 @@ def describe(room, tool_here=False):
     return text
 
 
+def system_status(reactor_fixed, alarm_on):
+    return [
+        ["reactor", reactor_fixed],
+        ["alarm", alarm_on],
+        ["capsule", reactor_fixed],
+    ]
+
+
+def working_systems(systems):
+    return [name for name, is_on in systems if is_on]
+
+
+def inactive_systems(systems):
+    return [name for name, is_on in systems if not is_on]
+
+
+def usable_items(inventory, room, reactor_fixed, alarm_on):
+    can_repair = room == "reactor" and not reactor_fixed
+    return [
+        item for item in inventory
+        if (alarm_on if item == "tablet" else item == "tool" and can_repair)
+    ]
+
+
+def reactor_messages(levels):
+    return [f"Заряд: {level}%" for level in levels if level < 50]
+
+
 def show_help():
     print("""start            - начать игру
+save             - сохранить игру
+load             - загрузить сохранение
 look             - осмотреть текущий отсек
 go <north/south> - перейти в соседний отсек
 take tool        - подобрать ремонтный комплект
 use tool         - починить реактор
 use tablet       - отключить сигнализацию
 use capsule      - запустить спасательную капсулу
+inventory        - предметы и их доступность
+systems          - состояние систем корабля
 energy           - энергия игрока и всех отсеков
 visited          - посещённые отсеки
 transfer north 5 - передать энергию на север или юг (north/south), кратно 5
-exit             - выйти из игры""")
+exit             - выйти без сохранения""")
