@@ -1,6 +1,4 @@
-import random
-
-modules = {
+START_CHARGE = {
     "bridge": 100,
     "mess": 80,
     "reactor": 0,
@@ -9,7 +7,7 @@ modules = {
     "capsule": 10,
 }
 
-exits = {
+EXITS = {
     "bridge": {"north": "cargo", "south": "mess"},
     "mess": {"north": "bridge", "south": "reactor"},
     "reactor": {"north": "mess"},
@@ -18,7 +16,7 @@ exits = {
     "capsule": {"south": "airlock"},
 }
 
-descriptions = {
+DESCRIPTIONS = {
     "bridge": "Мостик капитана. Пульт управления мигает красным, кресло пилота пустует. На севере — грузовой отсек, на юге — каюты.",
     "mess": "Каюты. Длинный стол, мигающая лампа над ним. На севере — мостик, на юге — реакторный отсек.",
     "reactor": "Реакторный отсек. Оборудование искрит, пахнет горелой изоляцией. На севере — проход в каюты.",
@@ -27,7 +25,7 @@ descriptions = {
     "capsule": "Спасательная капсула. Кресла, пульт запуска, аварийное освещение. На юге — шлюз.",
 }
 
-entrances = {
+ENTRANCES = {
     "bridge": "Вы зашли на мостик.",
     "mess": "Вы зашли в каюты.",
     "reactor": "Вы зашли в реакторный отсек.",
@@ -36,146 +34,132 @@ entrances = {
     "capsule": "Вы зашли в спасательную капсулу.",
 }
 
-tool_rooms = ["mess", "reactor", "cargo", "airlock", "capsule"]
+TOOL_ROOMS = ["mess", "reactor", "cargo", "airlock", "capsule"]
 
 
-def get_first_word(line):
-    words = line.split(maxsplit=1)
-    if len(words) == 0:
-        return ""
-    return words[0]
+class Item:
+    def __init__(self, name):
+        self._name = name
+
+    def __str__(self):
+        return self._name
 
 
-def get_second_word(line):
-    words = line.split(maxsplit=1)
-    if len(words) < 2:
-        return ""
-    return words[1]
+class System:
+    def __init__(self, name, is_on=False):
+        self._name = name
+        self._is_on = is_on
+
+    def __str__(self):
+        return self._name
+
+    @property
+    def is_on(self):
+        return self._is_on
+
+    def set_status(self, is_on):
+        self._is_on = is_on
 
 
-def low_energy(modules, threshold=70):
-    return [room for room, energy in modules.items() if energy < threshold]
+class Room:
+    def __init__(self, name, charge):
+        self._name = name
+        if type(charge) != int or charge < 0 or charge > 100 or charge % 5 != 0:
+            raise ValueError("Недопустимый заряд отсека.")
+        self._charge = charge
+
+    @property
+    def charge(self):
+        return self._charge
+
+    def spend_energy(self, amount):
+        if amount < 0 or amount % 5 != 0 or amount > self._charge:
+            raise ValueError("Недопустимый расход энергии отсека.")
+        self._charge -= amount
+        return self._charge
+
+    def add_energy(self, amount):
+        if amount < 5 or amount % 5 != 0:
+            raise ValueError("Передавайте энергию порциями по 5 единиц.")
+        if self._charge + amount > 100:
+            raise ValueError("Отсек вмещает максимум 100 единиц энергии.")
+        self._charge += amount
+
+    def recharge(self):
+        self._charge = 100
+
+    def next_room(self, direction):
+        return EXITS[self._name].get(direction)
+
+    def describe(self, tool_here=False):
+        text = DESCRIPTIONS[self._name]
+        if tool_here:
+            text += "\nРядом лежит ремонтный комплект."
+        return text
+
+    def enter(self, player):
+        if self._charge < 5:
+            return False, f"Отсек {self._name.upper()} обесточен!"
+        return True, ENTRANCES[self._name]
 
 
-def modules_upper(modules):
-    return [room.upper() for room in modules]
+class ReactorRoom(Room):
+    def __init__(self, charge=0):
+        super().__init__("reactor", charge)
+
+    def reactor_messages(self, levels):
+        return [f"Заряд: {level}%" for level in levels if level < 50]
+
+    def enter(self, player):
+        allowed, message = super().enter(player)
+        if not allowed:
+            for warning in self.reactor_messages([self.charge]):
+                message += f" {warning}."
+            if "tool" in player.inventory:
+                message += " После входа почините реактор командой use tool."
+            else:
+                message += " Для ремонта понадобится комплект."
+        return allowed, message
 
 
-def list_text(names, uppercase=False):
-    if len(names) == 0:
-        return "нет"
-    if uppercase:
-        names = modules_upper(names)
-    return ", ".join(names)
+class Player:
+    def __init__(self, energy=100, inventory=None):
+        if type(energy) != int or energy < 5 or energy > 100 or energy % 5 != 0:
+            raise ValueError("Неверная энергия игрока.")
+        self._energy = energy
+        if inventory is None:
+            inventory = ["tablet"]
+        self._inventory = [Item(name) for name in inventory]
 
+    @property
+    def energy(self):
+        return self._energy
 
-def spend_energy(room, energy):
-    if energy < 0 or energy % 5 != 0 or energy > modules[room]:
-        raise ValueError("Недопустимый расход энергии отсека.")
-    modules[room] -= energy
-    return modules[room]
+    @property
+    def inventory(self):
+        return [str(item) for item in self._inventory]
 
+    def take(self, name):
+        if name not in self.inventory:
+            self._inventory.append(Item(name))
 
-def parse_transfer(arg):
-    parts = arg.split()
-    if len(parts) != 2:
-        raise ValueError("Пример команды: transfer north 5")
-    direction = parts[0]
-    try:
-        amount = int(parts[1])
-    except ValueError:
-        raise ValueError("Укажите целое число единиц энергии.")
-    return direction, amount
+    def spend_energy(self, amount):
+        if amount < 0 or amount % 5 != 0:
+            raise ValueError("Недопустимый расход энергии игрока.")
+        self._energy = max(0, self._energy - amount)
 
+    def recharge(self):
+        self._energy = 100
 
-def transfer(room, direction, amount, player_energy):
-    target = move(room, direction)
-    if target == room:
-        raise ValueError("В этом направлении нет соседнего отсека.")
-    if amount < 5 or amount % 5 != 0:
-        raise ValueError("Передавайте энергию порциями по 5 единиц.")
-    if modules[target] + amount > 100:
-        raise ValueError("Отсек вмещает максимум 100 единиц энергии.")
-    if player_energy - amount < 5:
-        raise ValueError("У вас должно остаться хотя бы 5 единиц энергии.")
+    def transfer(self, room, amount):
+        if self._energy - amount < 5:
+            raise ValueError("У вас должно остаться хотя бы 5 единиц энергии.")
+        room.add_energy(amount)
+        self.spend_energy(amount)
 
-    modules[target] += amount
-    return player_energy - amount
-
-
-def get_random_event():
-    roll = random.random()
-    if roll < 0.03:
-        return "oxygen"
-    elif roll < 0.06:
-        return "alarm"
-    return "none"
-
-
-def pick_tool_room():
-    return random.choice(tool_rooms)
-
-
-def move(room, direction):
-    if room not in exits:
-        return room
-    if direction not in exits[room]:
-        return room
-    return exits[room][direction]
-
-
-def enter_describe(room):
-    return entrances.get(room, "Вы сидите в шкафу. Звуки снаружи давно стихли...")
-
-
-def describe(room, tool_here=False):
-    text = descriptions.get(room, "Тут очень темно. Вы даже не помните где вы.")
-    if tool_here:
-        text += "\nРядом лежит ремонтный комплект."
-    return text
-
-
-def system_status(reactor_fixed, alarm_on):
-    return [
-        ["reactor", reactor_fixed],
-        ["alarm", alarm_on],
-        ["capsule", reactor_fixed],
-    ]
-
-
-def working_systems(systems):
-    return [name for name, is_on in systems if is_on]
-
-
-def inactive_systems(systems):
-    return [name for name, is_on in systems if not is_on]
-
-
-def usable_items(inventory, room, reactor_fixed, alarm_on):
-    can_repair = room == "reactor" and not reactor_fixed
-    return [
-        item for item in inventory
-        if (alarm_on if item == "tablet" else item == "tool" and can_repair)
-    ]
-
-
-def reactor_messages(levels):
-    return [f"Заряд: {level}%" for level in levels if level < 50]
-
-
-def show_help():
-    print("""start            - начать игру
-save             - сохранить игру
-load             - загрузить сохранение
-look             - осмотреть текущий отсек
-go <north/south> - перейти в соседний отсек
-take tool        - подобрать ремонтный комплект
-use tool         - починить реактор
-use tablet       - отключить сигнализацию
-use capsule      - запустить спасательную капсулу
-inventory        - предметы и их доступность
-systems          - состояние систем корабля
-energy           - энергия игрока и всех отсеков
-visited          - посещённые отсеки
-transfer north 5 - передать энергию на север или юг (north/south), кратно 5
-exit             - выйти без сохранения""")
+    def usable_items(self, room, reactor_fixed, alarm_on):
+        can_repair = room == "reactor" and not reactor_fixed
+        return [
+            item for item in self.inventory
+            if (alarm_on if item == "tablet" else item == "tool" and can_repair)
+        ]

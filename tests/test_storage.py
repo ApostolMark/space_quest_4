@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-import ship
+import game
 import storage
 
 
@@ -13,35 +13,64 @@ import storage
 ])
 def test_save_and_load(tmp_path, charge, fixed, alarm):
     path = tmp_path / "aurora_save.json"
-    modules = ship.modules.copy()
-    energy = 95 - charge
+    manager = storage.SaveManager(path)
+    quest = game.Game(path)
+    quest.start()
+    quest.go("south")
+    quest.take("tool")
+    state = quest.state()
+    state["energy"] = 95 - charge
     if fixed:
-        energy = 100
-        for room in modules:
-            modules[room] = 100
-    modules["reactor"] = charge
-    state = {
-        "room": "mess",
-        "energy": energy,
-        "modules": modules,
-        "visited": ["bridge", "mess"],
-        "inventory": ["tablet", "tool"],
-        "tool_room": "mess",
-        "systems": ship.system_status(fixed, alarm),
-    }
-    storage.save_game(state, path)
-    assert storage.load_game(path) == state
+        state["energy"] = 100
+        for room in state["modules"]:
+            state["modules"][room] = 100
+    state["modules"]["reactor"] = charge
+    state["systems"] = [["reactor", fixed], ["alarm", alarm], ["capsule", fixed]]
+
+    manager.save(state)
+    assert manager.load() == state
+    restored = game.Game(path)
+    restored.load()
+    assert restored.state() == state
+
+
+def test_continue_game(tmp_path):
+    path = tmp_path / "aurora_save.json"
+    first = game.Game(path)
+    first.start()
+    first.go("south")
+    first.take("tool")
+    first.save()
+
+    second = game.Game(path)
+    second.load()
+    first.go("north")
+    assert second.state()["room"] == "mess"
+    second.go("north")
+    assert first.state() == second.state()
 
 
 def test_invalid_json(tmp_path):
     path = tmp_path / "aurora_save.json"
     path.write_text("{", encoding="utf-8")
+    manager = storage.SaveManager(path)
     with pytest.raises(json.JSONDecodeError):
-        storage.load_game(path)
+        manager.load()
 
 
 def test_missing_fields(tmp_path):
     path = tmp_path / "aurora_save.json"
     path.write_text('{"room": "bridge"}', encoding="utf-8")
+    manager = storage.SaveManager(path)
     with pytest.raises(ValueError):
-        storage.load_game(path)
+        manager.load()
+
+
+def test_broken_save_keeps_game(tmp_path):
+    path = tmp_path / "aurora_save.json"
+    quest = game.Game(path)
+    quest.start()
+    before = quest.state()
+    path.write_text("{}", encoding="utf-8")
+    quest.load()
+    assert quest.state() == before
